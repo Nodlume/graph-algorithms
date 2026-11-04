@@ -25,6 +25,16 @@ export type NextHopMatrix = Map<NodeId, Map<NodeId, NodeId | null>>;
 /** Heuristic function for A*. Estimates cost from a node to the goal. */
 export type Heuristic = (node: NodeId, goal: NodeId) => number;
 
+/** Options for `astar`. */
+export interface AStarOptions {
+  /**
+   * Maximum number of nodes to expand (pop from the open list and relax)
+   * before giving up and returning undefined. Bounds the work spent on
+   * unreachable or very distant goals in large graphs. Default: unlimited.
+   */
+  maxExpansions?: number;
+}
+
 /** Result of a max-flow computation. */
 export interface MaxFlowResult {
   maxFlow: number;

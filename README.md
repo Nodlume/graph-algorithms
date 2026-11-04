@@ -66,7 +66,7 @@ npm run test:watch  # vitest watch mode
 
 - **Requires `@quokkaquery/graph` as peer**: must be built first (`cd graph && npm run build`).
 - **Edge weights**: algorithms read `weight` from edge data. If edges have no `weight` property, behavior depends on the algorithm (some default to 1, some to 0).
-- **Negative cycles**: `bellmanFord` and `floydWarshall` throw on negative cycles rather than returning partial results.
+- **Negative cycles**: `bellmanFord` and `floydWarshall` throw on negative cycles rather than returning partial results. In an undirected graph every edge can be walked both ways, so a single negative edge already counts as a negative cycle.
 - **Directed vs undirected**: `stronglyConnectedComponents` and `condensation` are for directed graphs. Similarity/clustering functions treat edges as undirected neighbors.
 - **`closenessCentrality` is unweighted**: uses BFS hop count, not edge weights.
 - **`pageRank` scores sum to ~1**, not to the node count.

@@ -12,13 +12,26 @@ import type {
   DistanceMatrix,
   NextHopMatrix,
   Heuristic,
+  AStarOptions,
 } from "./types.js";
+import { MinHeap } from "./heap.js";
+
+/**
+ * Every traversable edge as a directed (from, to, weight) triple. Unlike
+ * `graph.edges()`, which lists each undirected edge once, this includes both
+ * directions of an undirected edge, which is what edge relaxation needs.
+ */
+function traversableEdges<T, E>(graph: Graph<T, E>, ids: NodeId[]) {
+  return ids.flatMap(id => graph.outEdges(id));
+}
 
 // ── Bellman-Ford ─────────────────────────────────────────────────
 
 /**
  * Bellman-Ford single-source shortest paths.
  * Supports negative edge weights. Detects negative cycles.
+ * In an undirected graph an edge can be walked both ways, so any negative
+ * edge forms a negative cycle (u → v → u) and causes a throw.
  *
  * @returns Distance and predecessor maps, or throws if a negative cycle is reachable.
  */
@@ -36,7 +49,7 @@ export function bellmanFord<T, E>(
   }
   dist.set(source, 0);
 
-  const allEdges = graph.edges();
+  const allEdges = traversableEdges(graph, ids);
   const n = ids.length;
 
   // Relax edges n-1 times
@@ -95,6 +108,8 @@ export function bellmanFordPath<T, E>(
 /**
  * Floyd-Warshall all-pairs shortest paths.
  * Returns distance and next-hop matrices for path reconstruction.
+ * As with Bellman-Ford, any negative edge in an undirected graph is a
+ * negative cycle.
  *
  * @throws If the graph contains a negative cycle (detected via negative diagonal).
  */
@@ -116,7 +131,7 @@ export function floydWarshall<T, E>(
   }
 
   // Seed with direct edges
-  for (const e of graph.edges()) {
+  for (const e of traversableEdges(graph, ids)) {
     const current = dist.get(e.from)!.get(e.to)!;
     if (e.weight < current) {
       dist.get(e.from)!.set(e.to, e.weight);
@@ -181,31 +196,49 @@ export function reconstructPath(
  * Expanded nodes are closed and never reopened, so the heuristic must be
  * consistent (h(u) <= w(u,v) + h(v), which implies admissible) for the
  * result to be optimal; an admissible but inconsistent heuristic can return
- * a longer path. The open list is a plain array re-sorted on every pop, so
- * each step costs O(k log k) in the open-list size.
+ * a longer path.
+ *
+ * The open list is a binary min-heap ordered by f = g + h, with ties broken
+ * toward the larger g (the node closer to the goal). It uses lazy deletion:
+ * when a node's cost improves a new entry is pushed and the outdated one is
+ * skipped when popped. Each step is O(log k) in the open-list size, so a full
+ * search is O(E log E).
  *
  * @param heuristic - Estimates cost from a node to the goal; called as `heuristic(node, goal)`.
- * @returns Shortest path result, or undefined if unreachable.
+ * @param options - Optional search limits; see {@link AStarOptions}.
+ * @returns Shortest path result, or undefined if the goal is unreachable or
+ *   `maxExpansions` was reached before the goal was found.
  */
 export function astar<T, E>(
   graph: Graph<T, E>,
   start: NodeId,
   goal: NodeId,
-  heuristic: Heuristic
+  heuristic: Heuristic,
+  options: AStarOptions = {}
 ): ShortestPathResult | undefined {
+  const maxExpansions = options.maxExpansions ?? Infinity;
   const gScore = new Map<NodeId, number>();
-  const fScore = new Map<NodeId, number>();
   const prev = new Map<NodeId, NodeId | null>();
   const closed = new Set<NodeId>();
 
-  const open: NodeId[] = [start];
-  gScore.set(start, 0);
-  fScore.set(start, heuristic(start, goal));
-  prev.set(start, null);
+  interface OpenEntry {
+    node: NodeId;
+    g: number;
+    f: number;
+  }
+  const open = new MinHeap<OpenEntry>((a, b) => a.f < b.f || (a.f === b.f && a.g > b.g));
 
-  while (open.length > 0) {
-    open.sort((a, b) => (fScore.get(a) ?? Infinity) - (fScore.get(b) ?? Infinity));
-    const current = open.shift()!;
+  gScore.set(start, 0);
+  prev.set(start, null);
+  open.push({ node: start, g: 0, f: heuristic(start, goal) });
+
+  let expansions = 0;
+  while (open.size > 0) {
+    const entry = open.pop()!;
+    const current = entry.node;
+    // Outdated entry: the node was already expanded, or a cheaper route to it
+    // was found after this entry was pushed.
+    if (closed.has(current) || entry.g > gScore.get(current)!) continue;
 
     if (current === goal) {
       const path: NodeId[] = [];
@@ -217,21 +250,20 @@ export function astar<T, E>(
       return { distance: gScore.get(goal)!, path };
     }
 
+    if (expansions >= maxExpansions) return undefined;
+    expansions++;
     closed.add(current);
 
     for (const edge of graph.outEdges(current)) {
       if (closed.has(edge.to)) continue;
 
-      const tentativeG = gScore.get(current)! + edge.weight;
+      const tentativeG = entry.g + edge.weight;
       const currentG = gScore.get(edge.to) ?? Infinity;
 
       if (tentativeG < currentG) {
         prev.set(edge.to, current);
         gScore.set(edge.to, tentativeG);
-        fScore.set(edge.to, tentativeG + heuristic(edge.to, goal));
-        if (!open.includes(edge.to)) {
-          open.push(edge.to);
-        }
+        open.push({ node: edge.to, g: tentativeG, f: tentativeG + heuristic(edge.to, goal) });
       }
     }
   }

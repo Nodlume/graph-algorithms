@@ -12,6 +12,7 @@ export type {
   DistanceMatrix,
   NextHopMatrix,
   Heuristic,
+  AStarOptions,
   MaxFlowResult,
   NodePairScore,
 } from "./types.js";

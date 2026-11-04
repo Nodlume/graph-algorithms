@@ -40,9 +40,13 @@ reconstructPath(nextHop: NextHopMatrix, source, target): NodeId[] | undefined
 Reconstruct path from Floyd-Warshall next-hop matrix.
 
 ```ts
-astar<T, E>(graph, start, goal, heuristic: Heuristic): ShortestPathResult | undefined
+astar<T, E>(graph, start, goal, heuristic: Heuristic, options?: AStarOptions): ShortestPathResult | undefined
+
+interface AStarOptions {
+  maxExpansions?: number; // default: unlimited
+}
 ```
-A* shortest path. Heuristic must be admissible for optimality.
+A* shortest path, using a binary-heap open list (O(E log E)). Expanded nodes are never reopened, so the heuristic must be consistent (`h(u) <= w(u,v) + h(v)`) for the result to be optimal; admissible alone is not enough. Returns `undefined` if the goal is unreachable, or if `maxExpansions` nodes were expanded without reaching it.
 
 ## Spanning Trees
 
