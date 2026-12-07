@@ -55,6 +55,17 @@ describe("clustering coefficients", () => {
   it("returns 0 globally for an empty graph", () => {
     expect(globalClusteringCoefficient(new Graph<string>())).toBe(0);
   });
+
+  it("deduplicates parallel edges so coefficients stay invariant and fast", () => {
+    const g = build(["a", "b", "c"], [["a", "b"], ["b", "c"], ["a", "c"]]);
+    for (let i = 0; i < 500; i++) {
+      g.addEdge("a", "b");
+      g.addEdge("a", "c");
+    }
+    expect(localClusteringCoefficient(g, "a")).toBe(1);
+    expect(globalClusteringCoefficient(g)).toBe(1);
+    expect(triangleCount(g).get("a")).toBe(1);
+  });
 });
 
 describe("triangleCount", () => {
@@ -104,6 +115,26 @@ describe("labelPropagation and extractCommunities", () => {
   it("with zero iterations keeps every node in its own community", () => {
     const labels = labelPropagation(K4, 0);
     expect(extractCommunities(labels)).toHaveLength(4);
+  });
+
+  it("accepts maxIterations in an options object", () => {
+    expect(extractCommunities(labelPropagation(K4, { maxIterations: 0 }))).toHaveLength(4);
+  });
+
+  it("is reproducible with a seed, and the seed drives the visiting order", () => {
+    // A ring of 30 nodes with a few chords: the outcome depends on visiting order.
+    const ids = Array.from({ length: 30 }, (_, i) => `n${i}`);
+    const edges: [string, string][] = ids.map((id, i) => [id, ids[(i + 1) % ids.length]!]);
+    edges.push(["n0", "n15"], ["n5", "n20"], ["n10", "n25"]);
+    const g = build(ids, edges);
+    const run = (seed: number) => JSON.stringify([...labelPropagation(g, { seed })]);
+
+    for (const seed of [1, 42, 2024]) {
+      const first = run(seed);
+      for (let i = 0; i < 5; i++) expect(run(seed)).toBe(first);
+    }
+    const outcomes = new Set(Array.from({ length: 20 }, (_, seed) => run(seed)));
+    expect(outcomes.size).toBeGreaterThan(1);
   });
 
   it("groups nodes by label, preserving insertion order, and handles empty input", () => {

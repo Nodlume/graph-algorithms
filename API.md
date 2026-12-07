@@ -13,7 +13,11 @@ type PredecessorMap = Map<NodeId, NodeId | null>
 type DistanceMatrix = Map<NodeId, Map<NodeId, number>>
 type NextHopMatrix = Map<NodeId, Map<NodeId, NodeId | null>>
 type Heuristic = (node: NodeId, goal: NodeId) => number
-interface MaxFlowResult { maxFlow: number; flow: Map<string, number> }
+interface MaxFlowResult {
+  maxFlow: number
+  flow: Map<string, number>
+  edgeFlows: Map<NodeId, Map<NodeId, number>>
+}
 interface NodePairScore { a: NodeId; b: NodeId; score: number }
 ```
 
@@ -193,9 +197,14 @@ triangleCount<T, E>(graph): Map<NodeId, number>
 Number of triangles each node participates in.
 
 ```ts
-labelPropagation<T, E>(graph, maxIterations?: number): Map<NodeId, NodeId>
+labelPropagation<T, E>(graph, options?: number | LabelPropagationOptions): Map<NodeId, NodeId>
+
+interface LabelPropagationOptions {
+  maxIterations?: number;  // default 100
+  seed?: number;           // reproducible visiting order; default Math.random()
+}
 ```
-Community detection via label propagation (default max 100 iterations).
+Community detection via label propagation. A number as the second argument is `maxIterations`. Without a `seed` the result can vary between runs.
 
 ```ts
 extractCommunities(labels: Map<NodeId, NodeId>): NodeId[][]

@@ -104,4 +104,14 @@ describe("link-prediction scores", () => {
     expect(preferentialAttachment(sample(), "a", "b")).toBe(6);
     expect(preferentialAttachment(build(["p", "q"], []), "p", "q")).toBe(0);
   });
+
+  it("iterates distinct shared neighbours on parallel-edge graphs without multiplying terms", () => {
+    const g = new Graph<string>({ directed: true });
+    g.addNode("a", "").addNode("b", "").addNode("z", "").addNode("u", "").addNode("v", "");
+    for (let i = 0; i < 200; i++) g.addEdge("a", "z");
+    g.addEdge("b", "z");
+    g.addEdge("z", "u").addEdge("z", "v");
+    expect(adamicAdar(g, "a", "b")).toBeCloseTo(1 / Math.log(2));
+    expect(resourceAllocation(g, "a", "b")).toBeCloseTo(1 / 2);
+  });
 });

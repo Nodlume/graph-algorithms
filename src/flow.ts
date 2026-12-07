@@ -1,67 +1,106 @@
 /**
  * Maximum flow over a weighted directed graph. The residual network is built
- * in local maps keyed by `from->to` strings, so the input graph is only read,
- * never mutated.
+ * in nested `NodeId` maps, so endpoint types and delimiters never collide and
+ * the input graph is only read, never mutated.
  */
 import type { Graph, NodeId } from "@quokkaquery/graph";
 import type { MaxFlowResult } from "./types.js";
 
+function normalizeId(id: NodeId): NodeId {
+  if ((typeof id !== "string" && typeof id !== "number") || Number.isNaN(id)) {
+    throw new TypeError("NodeId must be a string or non-NaN number");
+  }
+  return id === 0 ? 0 : id;
+}
+
+function getPair(map: Map<NodeId, Map<NodeId, number>>, u: NodeId, v: NodeId): number {
+  return map.get(u)?.get(v) ?? 0;
+}
+
+function setPair(map: Map<NodeId, Map<NodeId, number>>, u: NodeId, v: NodeId, val: number): void {
+  let row = map.get(u);
+  if (!row) {
+    row = new Map<NodeId, number>();
+    map.set(u, row);
+  }
+  row.set(v, val);
+}
+
 /**
  * Edmonds-Karp maximum flow algorithm (BFS-based Ford-Fulkerson).
- * Edge weights are treated as capacities.
+ * Edge weights are treated as finite non-negative capacities.
  *
- * @returns Maximum flow value and per-edge flow map.
+ * @returns Maximum flow value, legacy `"from->to"` flow map, and typed `edgeFlows` map.
  */
 export function maxFlow<T, E>(
   graph: Graph<T, E>,
   source: NodeId,
   sink: NodeId
 ): MaxFlowResult {
-  const capacity = new Map<string, number>();
-  const adj = new Map<NodeId, Set<NodeId>>();
+  const normSource = normalizeId(source);
+  const normSink = normalizeId(sink);
 
-  function key(u: NodeId, v: NodeId): string {
-    return `${u}->${v}`;
-  }
+  const residual = new Map<NodeId, Map<NodeId, number>>();
+  const netFlow = new Map<NodeId, Map<NodeId, number>>();
+  const adj = new Map<NodeId, Set<NodeId>>();
 
   function ensureAdj(id: NodeId): void {
     if (!adj.has(id)) adj.set(id, new Set());
   }
 
-  for (const id of graph.nodeIds()) {
-    ensureAdj(id);
+  for (const rawId of graph.nodeIds()) {
+    ensureAdj(normalizeId(rawId));
   }
 
   for (const e of graph.edges()) {
-    const k = key(e.from, e.to);
-    capacity.set(k, (capacity.get(k) ?? 0) + e.weight);
-    if (!capacity.has(key(e.to, e.from))) {
-      capacity.set(key(e.to, e.from), 0);
+    const u = normalizeId(e.from);
+    const v = normalizeId(e.to);
+    if (typeof e.weight !== "number" || !Number.isFinite(e.weight) || e.weight < 0) {
+      throw new RangeError("Edge capacities in maxFlow must be finite non-negative numbers");
     }
-    adj.get(e.from)!.add(e.to);
-    adj.get(e.to)!.add(e.from);
+    ensureAdj(u);
+    ensureAdj(v);
+    if (Object.is(u, v) || e.weight === 0) continue;
+
+    setPair(residual, u, v, getPair(residual, u, v) + e.weight);
+    if (residual.get(v)?.get(u) === undefined) {
+      setPair(residual, v, u, 0);
+    }
+    adj.get(u)!.add(v);
+    adj.get(v)!.add(u);
+  }
+
+  if (Object.is(normSource, normSink) || !adj.has(normSource) || !adj.has(normSink)) {
+    return { maxFlow: 0, flow: new Map(), edgeFlows: new Map() };
   }
 
   let totalFlow = 0;
 
   function bfs(): NodeId[] | null {
     const parent = new Map<NodeId, NodeId>();
-    const visited = new Set<NodeId>([source]);
-    const queue: NodeId[] = [source];
+    const visited = new Set<NodeId>([normSource]);
+    const queue: NodeId[] = [normSource];
+    let head = 0;
 
-    while (queue.length > 0) {
-      const u = queue.shift()!;
+    while (head < queue.length) {
+      const u = queue[head++]!;
       for (const v of adj.get(u) ?? []) {
-        if (!visited.has(v) && (capacity.get(key(u, v)) ?? 0) > 0) {
+        if (!visited.has(v) && getPair(residual, u, v) > 0) {
           visited.add(v);
           parent.set(v, u);
-          if (v === sink) {
-            const path: NodeId[] = [sink];
-            let cur = sink;
-            while (cur !== source) {
-              cur = parent.get(cur)!;
-              path.unshift(cur);
+          if (Object.is(v, normSink)) {
+            const path: NodeId[] = [normSink];
+            let cur = normSink;
+            let hops = 0;
+            while (!Object.is(cur, normSource)) {
+              const p = parent.get(cur);
+              if (p === undefined || ++hops > adj.size) {
+                throw new Error("Invalid augmenting path in maxFlow");
+              }
+              path.push(p);
+              cur = p;
             }
+            path.reverse();
             return path;
           }
           queue.push(v);
@@ -75,29 +114,44 @@ export function maxFlow<T, E>(
   while ((path = bfs()) !== null) {
     let bottleneck = Infinity;
     for (let i = 0; i < path.length - 1; i++) {
-      bottleneck = Math.min(bottleneck, capacity.get(key(path[i], path[i + 1]))!);
+      bottleneck = Math.min(bottleneck, getPair(residual, path[i]!, path[i + 1]!));
     }
+    if (!(bottleneck > 0) || !Number.isFinite(bottleneck)) break;
 
     for (let i = 0; i < path.length - 1; i++) {
-      const fwd = key(path[i], path[i + 1]);
-      const rev = key(path[i + 1], path[i]);
-      capacity.set(fwd, capacity.get(fwd)! - bottleneck);
-      capacity.set(rev, (capacity.get(rev) ?? 0) + bottleneck);
+      const u = path[i]!;
+      const v = path[i + 1]!;
+      setPair(residual, u, v, getPair(residual, u, v) - bottleneck);
+      setPair(residual, v, u, getPair(residual, v, u) + bottleneck);
+
+      const revUsed = getPair(netFlow, v, u);
+      const cancel = Math.min(bottleneck, revUsed);
+      if (cancel > 0) {
+        setPair(netFlow, v, u, revUsed - cancel);
+      }
+      const fwdAdd = bottleneck - cancel;
+      if (fwdAdd > 0) {
+        setPair(netFlow, u, v, getPair(netFlow, u, v) + fwdAdd);
+      }
     }
 
     totalFlow += bottleneck;
-  }
-
-  const flow = new Map<string, number>();
-  for (const e of graph.edges()) {
-    const k = key(e.from, e.to);
-    const originalCap = e.weight;
-    const residual = capacity.get(k) ?? 0;
-    const edgeFlow = originalCap - residual;
-    if (edgeFlow > 0) {
-      flow.set(k, (flow.get(k) ?? 0) + edgeFlow);
+    if (!Number.isFinite(totalFlow)) {
+      throw new RangeError("Maximum flow overflowed finite number range");
     }
   }
 
-  return { maxFlow: totalFlow, flow };
+  const flow = new Map<string, number>();
+  const edgeFlows = new Map<NodeId, Map<NodeId, number>>();
+  for (const [u, targets] of netFlow) {
+    for (const [v, val] of targets) {
+      if (val > 0) {
+        setPair(edgeFlows, u, v, val);
+        const k = `${u}->${v}`;
+        flow.set(k, (flow.get(k) ?? 0) + val);
+      }
+    }
+  }
+
+  return { maxFlow: totalFlow, flow, edgeFlows };
 }

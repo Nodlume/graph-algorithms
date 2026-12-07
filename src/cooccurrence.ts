@@ -6,6 +6,37 @@
 import type { Graph, NodeId } from "@quokkaquery/graph";
 import type { NodePairScore } from "./types.js";
 
+function normalizeId(id: NodeId): NodeId {
+  if ((typeof id !== "string" && typeof id !== "number") || Number.isNaN(id)) {
+    throw new TypeError("NodeId must be a string or non-NaN number");
+  }
+  return id === 0 ? 0 : id;
+}
+
+function buildNeighborSets<T, E>(graph: Graph<T, E>): {
+  ids: NodeId[];
+  neighborSets: Map<NodeId, Set<NodeId>>;
+} {
+  const seenIds = new Set<NodeId>();
+  const ids: NodeId[] = [];
+  for (const raw of graph.nodeIds()) {
+    const id = normalizeId(raw);
+    if (!seenIds.has(id)) {
+      seenIds.add(id);
+      ids.push(id);
+    }
+  }
+  const neighborSets = new Map<NodeId, Set<NodeId>>();
+  for (const id of ids) {
+    const s = new Set<NodeId>();
+    for (const rawN of graph.neighbors(id)) {
+      s.add(normalizeId(rawN));
+    }
+    neighborSets.set(id, s);
+  }
+  return { ids, neighborSets };
+}
+
 /**
  * Co-occurrence matrix from shared neighbors.
  * For each pair (a, b), counts how many neighbors they share.
@@ -16,11 +47,7 @@ import type { NodePairScore } from "./types.js";
 export function cooccurrenceMatrix<T, E>(
   graph: Graph<T, E>
 ): NodePairScore[] {
-  const ids = graph.nodeIds();
-  const neighborSets = new Map<NodeId, Set<NodeId>>();
-  for (const id of ids) {
-    neighborSets.set(id, new Set(graph.neighbors(id)));
-  }
+  const { ids, neighborSets } = buildNeighborSets(graph);
 
   const pairs: NodePairScore[] = [];
   for (let i = 0; i < ids.length; i++) {
@@ -53,14 +80,9 @@ export function cooccurrenceMatrix<T, E>(
  * Only returns pairs with positive PMI (co-occur more than expected).
  */
 export function pmi<T, E>(graph: Graph<T, E>): NodePairScore[] {
-  const ids = graph.nodeIds();
+  const { ids, neighborSets } = buildNeighborSets(graph);
   const n = ids.length;
   if (n === 0) return [];
-
-  const neighborSets = new Map<NodeId, Set<NodeId>>();
-  for (const id of ids) {
-    neighborSets.set(id, new Set(graph.neighbors(id)));
-  }
 
   const pairs: NodePairScore[] = [];
   for (let i = 0; i < ids.length; i++) {
@@ -97,14 +119,9 @@ export function pmi<T, E>(graph: Graph<T, E>): NodePairScore[] {
  * positive PMI are returned and the output matches `pmi`.
  */
 export function ppmi<T, E>(graph: Graph<T, E>): NodePairScore[] {
-  const ids = graph.nodeIds();
+  const { ids, neighborSets } = buildNeighborSets(graph);
   const n = ids.length;
   if (n === 0) return [];
-
-  const neighborSets = new Map<NodeId, Set<NodeId>>();
-  for (const id of ids) {
-    neighborSets.set(id, new Set(graph.neighbors(id)));
-  }
 
   const pairs: NodePairScore[] = [];
   for (let i = 0; i < ids.length; i++) {

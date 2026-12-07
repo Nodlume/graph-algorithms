@@ -5,6 +5,13 @@
  */
 import type { Graph, NodeId } from "@quokkaquery/graph";
 
+function normalizeId(id: NodeId): NodeId {
+  if ((typeof id !== "string" && typeof id !== "number") || Number.isNaN(id)) {
+    throw new TypeError("NodeId must be a string or non-NaN number");
+  }
+  return id === 0 ? 0 : id;
+}
+
 /**
  * PageRank algorithm.
  * Rank held by nodes with no outgoing edges is spread evenly across all
@@ -23,7 +30,17 @@ export function pageRank<T, E>(
   iterations = 100,
   tolerance = 1e-6
 ): Map<NodeId, number> {
-  const ids = graph.nodeIds();
+  if (typeof dampingFactor !== "number" || !Number.isFinite(dampingFactor) || dampingFactor < 0 || dampingFactor > 1) {
+    throw new RangeError("dampingFactor must be a finite number in [0, 1]");
+  }
+  if (typeof iterations !== "number" || Number.isNaN(iterations) || iterations < 0) {
+    throw new RangeError("iterations must be a non-negative number");
+  }
+  if (typeof tolerance !== "number" || Number.isNaN(tolerance) || tolerance < 0) {
+    throw new RangeError("tolerance must be a non-negative number");
+  }
+
+  const ids = graph.nodeIds().map(normalizeId);
   const n = ids.length;
   if (n === 0) return new Map();
 
@@ -36,27 +53,25 @@ export function pageRank<T, E>(
     const newRank = new Map<NodeId, number>();
     for (const id of ids) newRank.set(id, base);
 
-    // Distribute rank along outgoing edges
     let danglingSum = 0;
     for (const id of ids) {
-      const outDeg = graph.outDegree(id);
+      const neighbors = graph.neighbors(id).map(normalizeId).filter((nbr) => newRank.has(nbr));
+      const outDeg = neighbors.length;
       if (outDeg === 0) {
         danglingSum += rank.get(id)!;
       } else {
         const share = rank.get(id)! / outDeg;
-        for (const neighbor of graph.neighbors(id)) {
+        for (const neighbor of neighbors) {
           newRank.set(neighbor, newRank.get(neighbor)! + dampingFactor * share);
         }
       }
     }
 
-    // Distribute dangling node rank evenly
-    const danglingShare = dampingFactor * danglingSum / n;
+    const danglingShare = (dampingFactor * danglingSum) / n;
     for (const id of ids) {
       newRank.set(id, newRank.get(id)! + danglingShare);
     }
 
-    // Check convergence
     let maxDelta = 0;
     for (const id of ids) {
       maxDelta = Math.max(maxDelta, Math.abs(newRank.get(id)! - rank.get(id)!));
@@ -77,14 +92,14 @@ export function pageRank<T, E>(
 export function betweennessCentrality<T, E>(
   graph: Graph<T, E>
 ): Map<NodeId, number> {
-  const ids = graph.nodeIds();
+  const ids = graph.nodeIds().map(normalizeId);
   const cb = new Map<NodeId, number>();
   for (const id of ids) cb.set(id, 0);
 
   for (const s of ids) {
     const stack: NodeId[] = [];
     const pred = new Map<NodeId, NodeId[]>();
-    const sigma = new Map<NodeId, number>(); // # of shortest paths
+    const sigma = new Map<NodeId, number>();
     const dist = new Map<NodeId, number>();
     const delta = new Map<NodeId, number>();
 
@@ -97,19 +112,20 @@ export function betweennessCentrality<T, E>(
     sigma.set(s, 1);
     dist.set(s, 0);
 
-    // BFS
     const queue: NodeId[] = [s];
-    while (queue.length > 0) {
-      const v = queue.shift()!;
+    let head = 0;
+    while (head < queue.length) {
+      const v = queue[head++]!;
       stack.push(v);
       const dv = dist.get(v)!;
-      for (const w of graph.neighbors(v)) {
-        // w found for the first time?
-        if (dist.get(w)! < 0) {
+      for (const rawW of graph.neighbors(v)) {
+        const w = normalizeId(rawW);
+        const dw = dist.get(w);
+        if (dw === undefined) continue;
+        if (dw < 0) {
           queue.push(w);
           dist.set(w, dv + 1);
         }
-        // shortest path to w via v?
         if (dist.get(w) === dv + 1) {
           sigma.set(w, sigma.get(w)! + sigma.get(v)!);
           pred.get(w)!.push(v);
@@ -117,7 +133,6 @@ export function betweennessCentrality<T, E>(
       }
     }
 
-    // Accumulation
     while (stack.length > 0) {
       const w = stack.pop()!;
       for (const v of pred.get(w)!) {
@@ -126,13 +141,12 @@ export function betweennessCentrality<T, E>(
           delta.get(v)! + (sigma.get(v)! / sigma.get(w)!) * (1 + delta.get(w)!)
         );
       }
-      if (w !== s) {
+      if (!Object.is(w, s)) {
         cb.set(w, cb.get(w)! + delta.get(w)!);
       }
     }
   }
 
-  // For undirected graphs, each pair is counted twice
   if (!graph.directed) {
     for (const id of ids) {
       cb.set(id, cb.get(id)! / 2);
@@ -153,17 +167,20 @@ export function betweennessCentrality<T, E>(
 export function closenessCentrality<T, E>(
   graph: Graph<T, E>
 ): Map<NodeId, number> {
-  const ids = graph.nodeIds();
+  const ids = graph.nodeIds().map(normalizeId);
+  const idSet = new Set(ids);
   const cc = new Map<NodeId, number>();
 
   for (const s of ids) {
     const dist = new Map<NodeId, number>();
     dist.set(s, 0);
     const queue: NodeId[] = [s];
-    while (queue.length > 0) {
-      const v = queue.shift()!;
-      for (const w of graph.neighbors(v)) {
-        if (!dist.has(w)) {
+    let head = 0;
+    while (head < queue.length) {
+      const v = queue[head++]!;
+      for (const rawW of graph.neighbors(v)) {
+        const w = normalizeId(rawW);
+        if (idSet.has(w) && !dist.has(w)) {
           dist.set(w, dist.get(v)! + 1);
           queue.push(w);
         }
@@ -173,7 +190,7 @@ export function closenessCentrality<T, E>(
     let totalDist = 0;
     let reachable = 0;
     for (const [id, d] of dist) {
-      if (id !== s) {
+      if (!Object.is(id, s)) {
         totalDist += d;
         reachable++;
       }
@@ -192,7 +209,7 @@ export function closenessCentrality<T, E>(
 export function degreeCentrality<T, E>(
   graph: Graph<T, E>
 ): Map<NodeId, number> {
-  const ids = graph.nodeIds();
+  const ids = graph.nodeIds().map(normalizeId);
   const n = ids.length;
   const dc = new Map<NodeId, number>();
   const denom = n > 1 ? n - 1 : 1;

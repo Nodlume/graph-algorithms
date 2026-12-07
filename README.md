@@ -22,9 +22,9 @@ const g = new Graph<string, void>();
 g.addNode("a", "A");
 g.addNode("b", "B");
 g.addNode("c", "C");
-g.addEdge("a", "b", undefined, 1);
-g.addEdge("b", "c", undefined, 2);
-g.addEdge("a", "c", undefined, 5);
+g.addEdge("a", "b", 1); // addEdge(from, to, weight, data?)
+g.addEdge("b", "c", 2);
+g.addEdge("a", "c", 5);
 
 // Shortest paths
 const { distances } = bellmanFord(g, "a");
@@ -64,8 +64,8 @@ npm run test:watch  # vitest watch mode
 
 ## Gotchas
 
-- **Requires `@quokkaquery/graph` as peer**: must be built first (`cd graph && npm run build`).
-- **Edge weights**: algorithms read `weight` from edge data. If edges have no `weight` property, behavior depends on the algorithm (some default to 1, some to 0).
+- **Edge weights**: algorithms read the edge's `weight`, which is the third argument of `addEdge(from, to, weight, data)` and defaults to 1. Values passed as `data` are ignored by the algorithms, so `addEdge("a", "b", undefined, 5)` is an edge of weight 1.
+- **`labelPropagation` is randomized**: nodes are visited in a random order, so communities can differ between runs. Pass `{ seed }` for reproducible results.
 - **Negative cycles**: `bellmanFord` and `floydWarshall` throw on negative cycles rather than returning partial results. In an undirected graph every edge can be walked both ways, so a single negative edge already counts as a negative cycle.
 - **Directed vs undirected**: `stronglyConnectedComponents` and `condensation` are for directed graphs. Similarity/clustering functions treat edges as undirected neighbors.
 - **`closenessCentrality` is unweighted**: uses BFS hop count, not edge weights.

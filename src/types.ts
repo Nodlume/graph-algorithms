@@ -35,10 +35,23 @@ export interface AStarOptions {
   maxExpansions?: number;
 }
 
+/** Options for `labelPropagation`. */
+export interface LabelPropagationOptions {
+  /** Maximum iterations before stopping. Default: 100. */
+  maxIterations?: number;
+  /**
+   * Seed for the node visiting order. With a seed the result is the same on
+   * every run; without one the order comes from `Math.random()`.
+   */
+  seed?: number;
+}
+
 /** Result of a max-flow computation. */
 export interface MaxFlowResult {
   maxFlow: number;
   flow: Map<string, number>; // "from->to" → flow value
+  /** Collision-free per-pair positive flow map keyed by original `NodeId` values. */
+  edgeFlows: Map<NodeId, Map<NodeId, number>>;
 }
 
 /** A pair of node ids with an associated score. */

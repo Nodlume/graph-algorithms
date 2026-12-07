@@ -174,6 +174,34 @@ describe("reconstructPath", () => {
     expect(reconstructPath(nextHop, "a", "zzz")).toBeUndefined();
     expect(reconstructPath(nextHop, "zzz", "a")).toBeUndefined();
   });
+
+  it("terminates and returns undefined on a cyclic next-hop table", () => {
+    const cyclic = new Map<NodeId, Map<NodeId, NodeId | null>>([
+      ["a", new Map<NodeId, NodeId | null>([["d", "b"]])],
+      ["b", new Map<NodeId, NodeId | null>([["d", "c"]])],
+      ["c", new Map<NodeId, NodeId | null>([["d", "a"]])],
+    ]);
+    expect(reconstructPath(cyclic, "a", "d")).toBeUndefined();
+    expect(() => reconstructPath(cyclic, NaN, "d")).toThrow(TypeError);
+  });
+});
+
+describe("numeric overflow & NaN guards", () => {
+  it("throws RangeError instead of masking negative cycles when finite negative weights overflow to -Infinity", () => {
+    const g = build(
+      true,
+      ["s", "a", "b", "t"],
+      [
+        ["s", "a", -1e308],
+        ["a", "b", -1e308],
+        ["b", "a", -1],
+        ["b", "t", 0],
+      ]
+    );
+    expect(() => bellmanFord(g, "s")).toThrow(RangeError);
+    expect(() => bellmanFordPath(g, "s", "t")).toThrow(RangeError);
+    expect(() => floydWarshall(g)).toThrow(RangeError);
+  });
 });
 
 describe("astar", () => {
@@ -241,8 +269,8 @@ describe("astar", () => {
     }
     const g = build(false, ids, edges);
     const manhattan = (n: NodeId, goal: NodeId) => {
-      const [nx, ny] = n.split(",").map(Number);
-      const [gx, gy] = goal.split(",").map(Number);
+      const [nx, ny] = String(n).split(",").map(Number);
+      const [gx, gy] = String(goal).split(",").map(Number);
       return Math.abs(nx! - gx!) + Math.abs(ny! - gy!);
     };
     const result = astar(g, "0,0", "2,2", manhattan);
@@ -284,5 +312,13 @@ describe("astar", () => {
       ]
     );
     expect(astar(g, "s", "t", zero)).toEqual({ distance: 3, path: ["s", "a", "b", "t"] });
+  });
+
+  it("rejects non-finite heuristic outputs and f-score overflow with RangeError", () => {
+    const g = build(true, ["s", "a", "t"], [["s", "a", 1e308], ["a", "t", 1]]);
+    expect(() => astar(g, "s", "t", () => Infinity)).toThrow(RangeError);
+    expect(() => astar(g, "s", "t", () => -Infinity)).toThrow(RangeError);
+    expect(() => astar(g, "s", "t", () => Number.NaN)).toThrow(RangeError);
+    expect(() => astar(g, "s", "t", (n) => (n === "s" ? 0 : 1e308))).toThrow(RangeError);
   });
 });

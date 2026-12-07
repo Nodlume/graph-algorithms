@@ -3,7 +3,7 @@
  * result types and every algorithm family (shortest paths, spanning trees,
  * connectivity, centrality, max flow, co-occurrence, similarity, clustering)
  * from one place. Documentation for each symbol lives in its source module;
- * anything not listed here is internal to the package.
+ * anything not listed here is private to the package.
  */
 export type {
   ShortestPathResult,
@@ -13,6 +13,7 @@ export type {
   NextHopMatrix,
   Heuristic,
   AStarOptions,
+  LabelPropagationOptions,
   MaxFlowResult,
   NodePairScore,
 } from "./types.js";

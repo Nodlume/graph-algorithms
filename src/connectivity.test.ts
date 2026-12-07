@@ -141,7 +141,7 @@ describe("bipartiteCheck", () => {
     const result = bipartiteCheck(g)!;
     expect(result).not.toBeNull();
     const sides = [[...result.partA].sort(), [...result.partB].sort()].sort((x, y) =>
-      x[0].localeCompare(y[0])
+      String(x[0]).localeCompare(String(y[0]))
     );
     expect(sides).toEqual([["a", "c"], ["b", "d"]]);
   });
@@ -170,5 +170,19 @@ describe("bipartiteCheck", () => {
     const side = (id: string) => (result.partA.includes(id) ? "A" : "B");
     expect(side("a")).toBe(side("b"));
     expect(side("a")).not.toBe(side("t"));
+  });
+
+  it("handles deep chains in SCC, bridges, and articulation points without stack overflow", () => {
+    const depth = 20_000;
+    const dg = new Graph<number>({ directed: true });
+    for (let i = 0; i <= depth; i++) dg.addNode(i, 0);
+    for (let i = 0; i < depth; i++) dg.addEdge(i, i + 1);
+    expect(stronglyConnectedComponents(dg)).toHaveLength(depth + 1);
+
+    const ug = new Graph<number>({ directed: false });
+    for (let i = 0; i <= depth; i++) ug.addNode(i, 0);
+    for (let i = 0; i < depth; i++) ug.addEdge(i, i + 1);
+    expect(findBridges(ug)).toHaveLength(depth);
+    expect(findArticulationPoints(ug)).toHaveLength(depth - 1);
   });
 });

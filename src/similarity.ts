@@ -1,10 +1,17 @@
 /**
  * Neighborhood-overlap node similarity and link-prediction scores. Every
- * measure here is computed only from `graph.neighbors`, so edge data and
- * weights are ignored.
+ * measure here is computed only from outgoing neighborhoods and degrees, so
+ * edge data and weights are ignored.
  */
 import type { Graph, NodeId } from "@quokkaquery/graph";
 import type { NodePairScore } from "./types.js";
+
+function normalizeId(id: NodeId): NodeId {
+  if ((typeof id !== "string" && typeof id !== "number") || Number.isNaN(id)) {
+    throw new TypeError("NodeId must be a string or non-NaN number");
+  }
+  return id === 0 ? 0 : id;
+}
 
 /**
  * Jaccard similarity between two nodes based on shared neighbors.
@@ -17,8 +24,8 @@ export function jaccardSimilarity<T, E>(
   a: NodeId,
   b: NodeId
 ): number | undefined {
-  const setA = new Set(graph.neighbors(a));
-  const setB = new Set(graph.neighbors(b));
+  const setA = new Set(graph.neighbors(normalizeId(a)).map(normalizeId));
+  const setB = new Set(graph.neighbors(normalizeId(b)).map(normalizeId));
   if (setA.size === 0 && setB.size === 0) return undefined;
 
   let intersection = 0;
@@ -35,17 +42,17 @@ export function jaccardSimilarity<T, E>(
 export function allJaccardSimilarities<T, E>(
   graph: Graph<T, E>
 ): NodePairScore[] {
-  const ids = graph.nodeIds();
+  const ids = graph.nodeIds().map(normalizeId);
   const neighborSets = new Map<NodeId, Set<NodeId>>();
   for (const id of ids) {
-    neighborSets.set(id, new Set(graph.neighbors(id)));
+    neighborSets.set(id, new Set(graph.neighbors(id).map(normalizeId)));
   }
 
   const pairs: NodePairScore[] = [];
   for (let i = 0; i < ids.length; i++) {
     for (let j = i + 1; j < ids.length; j++) {
-      const a = ids[i];
-      const b = ids[j];
+      const a = ids[i]!;
+      const b = ids[j]!;
       const setA = neighborSets.get(a)!;
       const setB = neighborSets.get(b)!;
       if (setA.size === 0 && setB.size === 0) continue;
@@ -78,8 +85,8 @@ export function cosineSimilarity<T, E>(
   a: NodeId,
   b: NodeId
 ): number | undefined {
-  const setA = new Set(graph.neighbors(a));
-  const setB = new Set(graph.neighbors(b));
+  const setA = new Set(graph.neighbors(normalizeId(a)).map(normalizeId));
+  const setB = new Set(graph.neighbors(normalizeId(b)).map(normalizeId));
   if (setA.size === 0 || setB.size === 0) return undefined;
 
   let intersection = 0;
@@ -90,16 +97,25 @@ export function cosineSimilarity<T, E>(
 }
 
 /**
- * Neighbors shared by both nodes, returned as IDs (not a count) in the order
- * `graph.neighbors(a)` yields them; take `.length` for the classic score.
+ * Distinct neighbors shared by both nodes, returned as IDs (not a count) in the
+ * order `graph.neighbors(a)` first yields them; take `.length` for the classic score.
  */
 export function commonNeighbors<T, E>(
   graph: Graph<T, E>,
   a: NodeId,
   b: NodeId
 ): NodeId[] {
-  const setB = new Set(graph.neighbors(b));
-  return graph.neighbors(a).filter((n) => setB.has(n));
+  const setB = new Set(graph.neighbors(normalizeId(b)).map(normalizeId));
+  const seen = new Set<NodeId>();
+  const shared: NodeId[] = [];
+  for (const raw of graph.neighbors(normalizeId(a))) {
+    const n = normalizeId(raw);
+    if (setB.has(n) && !seen.has(n)) {
+      seen.add(n);
+      shared.push(n);
+    }
+  }
+  return shared;
 }
 
 /**
@@ -117,11 +133,12 @@ export function adamicAdar<T, E>(
   a: NodeId,
   b: NodeId
 ): number {
-  const setB = new Set(graph.neighbors(b));
+  const setA = new Set(graph.neighbors(normalizeId(a)).map(normalizeId));
+  const setB = new Set(graph.neighbors(normalizeId(b)).map(normalizeId));
   let score = 0;
-  for (const z of graph.neighbors(a)) {
+  for (const z of setA) {
     if (setB.has(z)) {
-      const deg = graph.neighbors(z).length;
+      const deg = graph.outDegree(z);
       if (deg > 1) {
         score += 1 / Math.log(deg);
       }
@@ -141,7 +158,7 @@ export function preferentialAttachment<T, E>(
   a: NodeId,
   b: NodeId
 ): number {
-  return graph.neighbors(a).length * graph.neighbors(b).length;
+  return graph.outDegree(normalizeId(a)) * graph.outDegree(normalizeId(b));
 }
 
 /**
@@ -155,11 +172,12 @@ export function resourceAllocation<T, E>(
   a: NodeId,
   b: NodeId
 ): number {
-  const setB = new Set(graph.neighbors(b));
+  const setA = new Set(graph.neighbors(normalizeId(a)).map(normalizeId));
+  const setB = new Set(graph.neighbors(normalizeId(b)).map(normalizeId));
   let score = 0;
-  for (const z of graph.neighbors(a)) {
+  for (const z of setA) {
     if (setB.has(z)) {
-      const deg = graph.neighbors(z).length;
+      const deg = graph.outDegree(z);
       if (deg > 0) {
         score += 1 / deg;
       }

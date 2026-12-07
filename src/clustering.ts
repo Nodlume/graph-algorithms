@@ -4,34 +4,75 @@
  * community assignment, and a modularity score for judging an assignment.
  */
 import type { Graph, NodeId } from "@quokkaquery/graph";
+import type { LabelPropagationOptions } from "./types.js";
+
+function normalizeId(id: NodeId): NodeId {
+  if ((typeof id !== "string" && typeof id !== "number") || Number.isNaN(id)) {
+    throw new TypeError("NodeId must be a string or non-NaN number");
+  }
+  return id === 0 ? 0 : id;
+}
+
+function distinctNeighbors<T, E>(graph: Graph<T, E>, node: NodeId): NodeId[] {
+  const seen = new Set<NodeId>();
+  for (const raw of graph.neighbors(node)) {
+    const n = normalizeId(raw);
+    if (!Object.is(n, node)) seen.add(n);
+  }
+  return [...seen];
+}
+
+function computeLocalCoefficient(
+  neighbors: NodeId[],
+  adjOf: (id: NodeId) => Set<NodeId>
+): number {
+  const k = neighbors.length;
+  if (k < 2) return 0;
+
+  let triangles = 0;
+  for (let i = 0; i < k; i++) {
+    const u = neighbors[i]!;
+    const outU = adjOf(u);
+    for (let j = i + 1; j < k; j++) {
+      const v = neighbors[j]!;
+      if (outU.has(v) || adjOf(v).has(u)) {
+        triangles++;
+      }
+    }
+  }
+  return (2 * triangles) / (k * (k - 1));
+}
 
 /**
  * Local clustering coefficient for a single node.
- * Measures how close a node's neighbors are to forming a clique.
+ * Measures how close a node's distinct neighbors are to forming a clique.
  *
  * C(v) = 2 * triangles(v) / (degree(v) * (degree(v) - 1))
  *
- * Returns 0 for nodes with degree < 2.
+ * Returns 0 for nodes with fewer than 2 distinct neighbors.
  */
 export function localClusteringCoefficient<T, E>(
   graph: Graph<T, E>,
   node: NodeId
 ): number {
-  const neighbors = graph.neighbors(node);
-  const k = neighbors.length;
-  if (k < 2) return 0;
+  const normNode = normalizeId(node);
+  const neighbors = distinctNeighbors(graph, normNode);
+  if (neighbors.length < 2) return 0;
 
-  const neighborSet = new Set(neighbors);
-  let triangles = 0;
-  for (let i = 0; i < neighbors.length; i++) {
-    for (let j = i + 1; j < neighbors.length; j++) {
-      if (graph.hasEdge(neighbors[i], neighbors[j]) || graph.hasEdge(neighbors[j], neighbors[i])) {
-        triangles++;
+  const cache = new Map<NodeId, Set<NodeId>>();
+  const adjOf = (id: NodeId): Set<NodeId> => {
+    let set = cache.get(id);
+    if (!set) {
+      set = new Set<NodeId>();
+      for (const raw of graph.neighbors(id)) {
+        set.add(normalizeId(raw));
       }
+      cache.set(id, set);
     }
-  }
+    return set;
+  };
 
-  return (2 * triangles) / (k * (k - 1));
+  return computeLocalCoefficient(neighbors, adjOf);
 }
 
 /**
@@ -40,9 +81,36 @@ export function localClusteringCoefficient<T, E>(
 export function clusteringCoefficients<T, E>(
   graph: Graph<T, E>
 ): Map<NodeId, number> {
+  const ids = graph.nodeIds().map(normalizeId);
+  const adj = new Map<NodeId, Set<NodeId>>();
+  const distinctList = new Map<NodeId, NodeId[]>();
+
+  for (const id of ids) {
+    const set = new Set<NodeId>();
+    for (const raw of graph.neighbors(id)) {
+      const n = normalizeId(raw);
+      if (!Object.is(n, id)) set.add(n);
+    }
+    adj.set(id, set);
+    distinctList.set(id, [...set]);
+  }
+
+  const adjOf = (id: NodeId): Set<NodeId> => {
+    let set = adj.get(id);
+    if (!set) {
+      set = new Set<NodeId>();
+      for (const raw of graph.neighbors(id)) {
+        const n = normalizeId(raw);
+        if (!Object.is(n, id)) set.add(n);
+      }
+      adj.set(id, set);
+    }
+    return set;
+  };
+
   const result = new Map<NodeId, number>();
-  for (const id of graph.nodeIds()) {
-    result.set(id, localClusteringCoefficient(graph, id));
+  for (const id of ids) {
+    result.set(id, computeLocalCoefficient(distinctList.get(id)!, adjOf));
   }
   return result;
 }
@@ -66,25 +134,33 @@ export function globalClusteringCoefficient<T, E>(
 export function triangleCount<T, E>(
   graph: Graph<T, E>
 ): Map<NodeId, number> {
-  const ids = graph.nodeIds();
+  const ids = graph.nodeIds().map(normalizeId);
   const counts = new Map<NodeId, number>();
-  for (const id of ids) counts.set(id, 0);
-
+  const rank = new Map<NodeId, number>();
   const neighborSets = new Map<NodeId, Set<NodeId>>();
-  for (const id of ids) {
-    neighborSets.set(id, new Set(graph.neighbors(id)));
-  }
+
+  ids.forEach((id, idx) => {
+    counts.set(id, 0);
+    rank.set(id, idx);
+    const set = new Set<NodeId>();
+    for (const raw of graph.neighbors(id)) {
+      const n = normalizeId(raw);
+      if (!Object.is(n, id)) set.add(n);
+    }
+    neighborSets.set(id, set);
+  });
 
   for (const u of ids) {
-    const neighborsU = graph.neighbors(u);
+    const rankU = rank.get(u)!;
+    const neighborsU = [...neighborSets.get(u)!].filter((v) => {
+      const rv = rank.get(v);
+      return rv !== undefined && rv > rankU;
+    });
     for (let i = 0; i < neighborsU.length; i++) {
-      const v = neighborsU[i];
-      // Only count where u < v to avoid duplicates at this level
-      if (String(v) <= String(u)) continue;
+      const v = neighborsU[i]!;
       const setV = neighborSets.get(v)!;
       for (let j = i + 1; j < neighborsU.length; j++) {
-        const w = neighborsU[j];
-        if (String(w) <= String(u)) continue;
+        const w = neighborsU[j]!;
         if (setV.has(w)) {
           counts.set(u, counts.get(u)! + 1);
           counts.set(v, counts.get(v)! + 1);
@@ -98,45 +174,66 @@ export function triangleCount<T, E>(
 }
 
 /**
+ * Small seeded pseudo-random generator (mulberry32) returning floats in [0, 1).
+ * Not cryptographic; used only to make visiting orders reproducible.
+ */
+function seededRandom(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
  * Label Propagation community detection.
  * Each node starts with its own label, then iteratively adopts
- * the most frequent label among its neighbors.
+ * the most frequent label among its neighbors. Nodes are visited in a fresh
+ * random order on each iteration, so the result can differ between runs
+ * unless a `seed` is given.
  *
- * @param maxIterations - Maximum iterations before stopping (default 100).
+ * @param options - `{ maxIterations, seed }`, or the maximum iteration count
+ *   alone (default 100).
  * @returns Map of node id → community label (a node id).
  */
 export function labelPropagation<T, E>(
   graph: Graph<T, E>,
-  maxIterations = 100
+  options: number | LabelPropagationOptions = {}
 ): Map<NodeId, NodeId> {
-  const ids = graph.nodeIds();
+  const { maxIterations = 100, seed } =
+    typeof options === "number" ? { maxIterations: options } : options;
+  if (typeof maxIterations !== "number" || Number.isNaN(maxIterations) || maxIterations < 0) {
+    throw new RangeError("maxIterations must be a non-negative number");
+  }
+  const random = seed === undefined ? Math.random : seededRandom(seed);
+  const ids = graph.nodeIds().map(normalizeId);
   const labels = new Map<NodeId, NodeId>();
 
-  // Initialize: each node is its own community
   for (const id of ids) labels.set(id, id);
 
   for (let iter = 0; iter < maxIterations; iter++) {
     let changed = false;
 
-    // Process nodes in random order
     const shuffled = [...ids];
     for (let i = shuffled.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+      const j = Math.floor(random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j]!, shuffled[i]!];
     }
 
     for (const node of shuffled) {
-      const neighbors = graph.neighbors(node);
+      const neighbors = graph.neighbors(node).map(normalizeId);
       if (neighbors.length === 0) continue;
 
-      // Count neighbor labels
       const labelCounts = new Map<NodeId, number>();
       for (const n of neighbors) {
-        const lbl = labels.get(n)!;
+        const lbl = labels.get(n);
+        if (lbl === undefined) continue;
         labelCounts.set(lbl, (labelCounts.get(lbl) ?? 0) + 1);
       }
 
-      // Find max label (break ties by smallest label)
       let maxCount = 0;
       let maxLabel = labels.get(node)!;
       for (const [lbl, count] of labelCounts) {
@@ -146,7 +243,7 @@ export function labelPropagation<T, E>(
         }
       }
 
-      if (maxLabel !== labels.get(node)) {
+      if (!Object.is(maxLabel, labels.get(node))) {
         labels.set(node, maxLabel);
         changed = true;
       }
@@ -182,14 +279,13 @@ export function extractCommunities(labels: Map<NodeId, NodeId>): NodeId[][] {
  *   zero total edge weight returns every node in its own community.
  */
 export function louvain<T, E>(graph: Graph<T, E>): Map<NodeId, number> {
-  const ids = graph.nodeIds();
+  const ids = graph.nodeIds().map(normalizeId);
   const community = new Map<NodeId, number>();
   let communityId = 0;
   for (const id of ids) {
     community.set(id, communityId++);
   }
 
-  // Precompute total edge weight (2m for undirected)
   let totalWeight = 0;
   for (const e of graph.edges()) {
     totalWeight += e.weight;
@@ -197,13 +293,11 @@ export function louvain<T, E>(graph: Graph<T, E>): Map<NodeId, number> {
   if (!graph.directed) totalWeight *= 2;
   if (totalWeight === 0) return community;
 
-  // Weighted degree (sum of edge weights)
   const weightedDeg = new Map<NodeId, number>();
   for (const id of ids) {
     let deg = 0;
     for (const e of graph.outEdges(id)) deg += e.weight;
     if (!graph.directed) {
-      // outEdges already includes both directions for undirected
       weightedDeg.set(id, deg);
     } else {
       for (const e of graph.inEdges(id)) deg += e.weight;
@@ -211,8 +305,6 @@ export function louvain<T, E>(graph: Graph<T, E>): Map<NodeId, number> {
     }
   }
 
-  // Compute sum of weights within each community (Σ_in) and
-  // sum of weights incident to each community (Σ_tot)
   const sigmaIn = new Map<number, number>();
   const sigmaTot = new Map<number, number>();
   for (const id of ids) {
@@ -221,16 +313,14 @@ export function louvain<T, E>(graph: Graph<T, E>): Map<NodeId, number> {
     sigmaTot.set(c, weightedDeg.get(id)!);
   }
 
-  // Weight between node and neighbors in a given community
   function weightToComm(node: NodeId, comm: number): number {
     let w = 0;
     for (const e of graph.outEdges(node)) {
-      if (community.get(e.to) === comm) w += e.weight;
+      if (community.get(normalizeId(e.to)) === comm) w += e.weight;
     }
     return w;
   }
 
-  // Phase 1: Local moves
   let improved = true;
   let maxPasses = 20;
   while (improved && maxPasses-- > 0) {
@@ -239,18 +329,17 @@ export function louvain<T, E>(graph: Graph<T, E>): Map<NodeId, number> {
       const nodeCom = community.get(node)!;
       const ki = weightedDeg.get(node)!;
 
-      // Remove node from its community
       const kiIn = weightToComm(node, nodeCom);
       sigmaIn.set(nodeCom, (sigmaIn.get(nodeCom) ?? 0) - kiIn);
       sigmaTot.set(nodeCom, (sigmaTot.get(nodeCom) ?? 0) - ki);
 
-      // Find best community among neighbors
       let bestCom = nodeCom;
       let bestDelta = 0;
 
       const neighborComms = new Set<number>();
-      for (const n of graph.neighbors(node)) {
-        neighborComms.add(community.get(n)!);
+      for (const rawN of graph.neighbors(node)) {
+        const c = community.get(normalizeId(rawN));
+        if (c !== undefined) neighborComms.add(c);
       }
 
       for (const c of neighborComms) {
@@ -263,7 +352,6 @@ export function louvain<T, E>(graph: Graph<T, E>): Map<NodeId, number> {
         }
       }
 
-      // Move to best community
       community.set(node, bestCom);
       const kiNew = weightToComm(node, bestCom);
       sigmaIn.set(bestCom, (sigmaIn.get(bestCom) ?? 0) + kiNew);
@@ -273,7 +361,6 @@ export function louvain<T, E>(graph: Graph<T, E>): Map<NodeId, number> {
     }
   }
 
-  // Normalize community ids to 0..n
   const uniqueComms = [...new Set(community.values())];
   const remap = new Map<number, number>();
   uniqueComms.forEach((c, i) => remap.set(c, i));
@@ -307,12 +394,14 @@ export function modularity<T, E>(
   const m2 = graph.directed ? totalWeight : totalWeight * 2;
 
   let q = 0;
-  const ids = graph.nodeIds();
+  const ids = graph.nodeIds().map(normalizeId);
   for (const i of ids) {
     for (const j of ids) {
       if (communities.get(i) !== communities.get(j)) continue;
-      const edge = graph.getEdge(i, j);
-      const aij = edge ? edge.weight : 0;
+      let aij = 0;
+      for (const edge of graph.outEdges(i)) {
+        if (Object.is(normalizeId(edge.to), j)) aij += edge.weight;
+      }
       const ki = weightedDegree(graph, i);
       const kj = weightedDegree(graph, j);
       q += aij - (ki * kj) / m2;

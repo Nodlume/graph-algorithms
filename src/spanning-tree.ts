@@ -4,6 +4,19 @@
  */
 import type { Graph, NodeId, Edge } from "@quokkaquery/graph";
 
+function normalizeId(id: NodeId): NodeId {
+  if ((typeof id !== "string" && typeof id !== "number") || Number.isNaN(id)) {
+    throw new TypeError("NodeId must be a string or non-NaN number");
+  }
+  return id === 0 ? 0 : id;
+}
+
+function assertValidWeight(weight: number): void {
+  if (typeof weight !== "number" || !Number.isFinite(weight)) {
+    throw new RangeError("Edge weight must be a finite number");
+  }
+}
+
 /**
  * Kruskal's minimum spanning tree / forest.
  * Works on undirected graphs. For directed graphs, operates on
@@ -15,14 +28,30 @@ export function kruskal<T, E>(graph: Graph<T, E>): Edge<E>[] {
   const parent = new Map<NodeId, NodeId>();
   const rank = new Map<NodeId, number>();
 
+  function ensureVertex(rawId: NodeId): NodeId {
+    const id = normalizeId(rawId);
+    if (!parent.has(id)) {
+      parent.set(id, id);
+      rank.set(id, 0);
+    }
+    return id;
+  }
+
   for (const id of graph.nodeIds()) {
-    parent.set(id, id);
-    rank.set(id, 0);
+    ensureVertex(id);
+  }
+
+  const rawEdges = graph.edges();
+  for (const e of rawEdges) {
+    ensureVertex(e.from);
+    ensureVertex(e.to);
+    assertValidWeight(e.weight);
   }
 
   function find(x: NodeId): NodeId {
-    while (parent.get(x) !== x) {
-      parent.set(x, parent.get(parent.get(x)!)!); // path compression
+    while (!Object.is(parent.get(x), x)) {
+      const p = parent.get(x)!;
+      parent.set(x, parent.get(p)!);
       x = parent.get(x)!;
     }
     return x;
@@ -31,7 +60,7 @@ export function kruskal<T, E>(graph: Graph<T, E>): Edge<E>[] {
   function union(a: NodeId, b: NodeId): boolean {
     const ra = find(a);
     const rb = find(b);
-    if (ra === rb) return false;
+    if (Object.is(ra, rb)) return false;
     const rankA = rank.get(ra)!;
     const rankB = rank.get(rb)!;
     if (rankA < rankB) {
@@ -45,11 +74,11 @@ export function kruskal<T, E>(graph: Graph<T, E>): Edge<E>[] {
     return true;
   }
 
-  const edges = [...graph.edges()].sort((a, b) => a.weight - b.weight);
+  const edges = [...rawEdges].sort((a, b) => a.weight - b.weight);
   const mst: Edge<E>[] = [];
 
   for (const e of edges) {
-    if (union(e.from, e.to)) {
+    if (union(normalizeId(e.from), normalizeId(e.to))) {
       mst.push(e);
     }
   }
@@ -71,16 +100,18 @@ export function kruskal<T, E>(graph: Graph<T, E>): Edge<E>[] {
  *   sorted by weight); empty for a graph with no nodes.
  */
 export function prim<T, E>(graph: Graph<T, E>, start?: NodeId): Edge<E>[] {
-  const ids = graph.nodeIds();
+  const ids = graph.nodeIds().map(normalizeId);
   if (ids.length === 0) return [];
 
-  const startNode = start ?? ids[0];
+  const startNode = start === undefined ? ids[0]! : normalizeId(start);
   const inMST = new Set<NodeId>();
   const mst: Edge<E>[] = [];
   const candidates: Edge<E>[] = [];
 
   inMST.add(startNode);
   for (const e of graph.outEdges(startNode)) {
+    normalizeId(e.to);
+    assertValidWeight(e.weight);
     candidates.push(e);
   }
 
@@ -88,19 +119,22 @@ export function prim<T, E>(graph: Graph<T, E>, start?: NodeId): Edge<E>[] {
     candidates.sort((a, b) => a.weight - b.weight);
     let picked = -1;
     for (let i = 0; i < candidates.length; i++) {
-      if (!inMST.has(candidates[i].to)) {
+      if (!inMST.has(normalizeId(candidates[i]!.to))) {
         picked = i;
         break;
       }
     }
     if (picked === -1) break;
 
-    const edge = candidates.splice(picked, 1)[0];
-    inMST.add(edge.to);
+    const edge = candidates.splice(picked, 1)[0]!;
+    const target = normalizeId(edge.to);
+    inMST.add(target);
     mst.push(edge);
 
-    for (const e of graph.outEdges(edge.to)) {
-      if (!inMST.has(e.to)) {
+    for (const e of graph.outEdges(target)) {
+      const next = normalizeId(e.to);
+      assertValidWeight(e.weight);
+      if (!inMST.has(next)) {
         candidates.push(e);
       }
     }

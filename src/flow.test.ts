@@ -88,4 +88,50 @@ describe("maxFlow", () => {
     maxFlow(g, "s", "t");
     expect(g.edges().map((e) => `${e.from}->${e.to}:${e.weight}`)).toEqual(before);
   });
+
+  it("separates delimiter-colliding and numeric-vs-string endpoints without stalling or forging flow", () => {
+    const g = new Graph<string>({ directed: true });
+    g.addNode("a", "").addNode("b->t", "").addNode("a->b", "").addNode("t", "");
+    g.addEdge("a", "b->t", 0);
+    g.addEdge("a->b", "t", 10);
+    const r1 = maxFlow(g, "a", "b->t");
+    expect(r1.maxFlow).toBe(0);
+
+    // Self-cancelling delimiter collision ("x->x" -> "x" vs "x" -> "x->x") must terminate cleanly
+    const g2 = new Graph<string>({ directed: true });
+    g2.addNode("x->x", "").addNode("x", "");
+    g2.addEdge("x->x", "x", 5);
+    const r2 = maxFlow(g2, "x->x", "x");
+    expect(r2.maxFlow).toBe(5);
+    expect(r2.edgeFlows.get("x->x")?.get("x")).toBe(5);
+
+    // Numeric vs string endpoints
+    const g3 = new Graph<string>({ directed: true });
+    g3.addNode(1, "").addNode(2, "").addNode("1", "").addNode("2", "");
+    g3.addEdge("1", "2", 9);
+    g3.addEdge(1, 2, 0);
+    expect(maxFlow(g3, 1, 2).maxFlow).toBe(0);
+    expect(maxFlow(g3, "1", "2").maxFlow).toBe(9);
+  });
+
+  it("accounts accurately for parallel and anti-parallel edges, unregistered endpoints, and rejects NaN / non-finite capacities", () => {
+    const g = new Graph<string>({ directed: true });
+    g.addNode("s", "").addNode("t", "");
+    g.addEdge("s", "t", 3).addEdge("s", "t", 4).addEdge("t", "s", 2);
+    const res = maxFlow(g, "s", "t");
+    expect(res.maxFlow).toBe(7);
+    expect(res.flow.get("s->t")).toBe(7);
+    expect(res.edgeFlows.get("s")?.get("t")).toBe(7);
+
+    // Unregistered endpoint via addEdge
+    const gImplicit = new Graph<string>({ directed: true });
+    gImplicit.addEdge("s", "mid", 4).addEdge("mid", "t", 3);
+    expect(maxFlow(gImplicit, "s", "t").maxFlow).toBe(3);
+
+    expect(() => maxFlow(g, NaN, "t")).toThrow(TypeError);
+    const gInf = new Graph<string>({ directed: true });
+    gInf.addNode("s", "").addNode("t", "");
+    gInf.addEdge("s", "t", Infinity);
+    expect(() => maxFlow(gInf, "s", "t")).toThrow(RangeError);
+  });
 });

@@ -2,12 +2,18 @@
  * Connectivity structure of a graph: strongly connected components and their
  * condensation DAG, bridges, articulation points, and bipartiteness.
  *
- * The SCC, bridge and articulation-point searches use recursive DFS, so call
- * depth grows with the longest DFS path and very deep graphs can exhaust the
- * JavaScript call stack.
+ * All DFS and BFS traversals use explicit stacks and queues so deep graphs
+ * never exhaust the JavaScript call stack.
  */
 import { Graph as GraphClass, type NodeId } from "@quokkaquery/graph";
 import type { Graph } from "@quokkaquery/graph";
+
+function normalizeId(id: NodeId): NodeId {
+  if ((typeof id !== "string" && typeof id !== "number") || Number.isNaN(id)) {
+    throw new TypeError("NodeId must be a string or non-NaN number");
+  }
+  return id === 0 ? 0 : id;
+}
 
 // ── Strongly Connected Components ────────────────────────────────
 
@@ -32,37 +38,54 @@ export function stronglyConnectedComponents<T, E>(
   const stack: NodeId[] = [];
   const components: NodeId[][] = [];
 
-  function strongConnect(v: NodeId): void {
+  interface SccFrame {
+    v: NodeId;
+    neighbors: NodeId[];
+    i: number;
+  }
+  const callStack: SccFrame[] = [];
+
+  function enter(v: NodeId): void {
     nodeIndex.set(v, index);
     lowLink.set(v, index);
     index++;
     stack.push(v);
     onStack.add(v);
-
-    for (const w of graph.neighbors(v)) {
-      if (!nodeIndex.has(w)) {
-        strongConnect(w);
-        lowLink.set(v, Math.min(lowLink.get(v)!, lowLink.get(w)!));
-      } else if (onStack.has(w)) {
-        lowLink.set(v, Math.min(lowLink.get(v)!, nodeIndex.get(w)!));
-      }
-    }
-
-    if (lowLink.get(v) === nodeIndex.get(v)) {
-      const component: NodeId[] = [];
-      let w: NodeId;
-      do {
-        w = stack.pop()!;
-        onStack.delete(w);
-        component.push(w);
-      } while (w !== v);
-      components.push(component);
-    }
+    const neighbors = graph.neighbors(v).map(normalizeId);
+    callStack.push({ v, neighbors, i: 0 });
   }
 
-  for (const id of graph.nodeIds()) {
-    if (!nodeIndex.has(id)) {
-      strongConnect(id);
+  for (const rawId of graph.nodeIds()) {
+    const startId = normalizeId(rawId);
+    if (nodeIndex.has(startId)) continue;
+    enter(startId);
+
+    while (callStack.length > 0) {
+      const top = callStack[callStack.length - 1]!;
+      if (top.i < top.neighbors.length) {
+        const w = top.neighbors[top.i++]!;
+        if (!nodeIndex.has(w)) {
+          enter(w);
+        } else if (onStack.has(w)) {
+          lowLink.set(top.v, Math.min(lowLink.get(top.v)!, nodeIndex.get(w)!));
+        }
+      } else {
+        callStack.pop();
+        if (callStack.length > 0) {
+          const parent = callStack[callStack.length - 1]!;
+          lowLink.set(parent.v, Math.min(lowLink.get(parent.v)!, lowLink.get(top.v)!));
+        }
+        if (lowLink.get(top.v) === nodeIndex.get(top.v)) {
+          const component: NodeId[] = [];
+          while (stack.length > 0) {
+            const w = stack.pop()!;
+            onStack.delete(w);
+            component.push(w);
+            if (Object.is(w, top.v)) break;
+          }
+          components.push(component);
+        }
+      }
     }
   }
 
@@ -80,26 +103,29 @@ export function condensation<T, E>(
   const components = stronglyConnectedComponents(graph);
   const nodeToComp = new Map<NodeId, number>();
   for (let i = 0; i < components.length; i++) {
-    for (const id of components[i]) {
+    for (const id of components[i]!) {
       nodeToComp.set(id, i);
     }
   }
 
   const dag = new GraphClass<NodeId[], void>({ directed: true });
   for (let i = 0; i < components.length; i++) {
-    dag.addNode(i, components[i]);
+    dag.addNode(i, components[i]!);
   }
 
-  const seenEdges = new Set<string>();
+  const seenEdges = new Map<number, Set<number>>();
   for (const e of graph.edges()) {
-    const from = nodeToComp.get(e.from)!;
-    const to = nodeToComp.get(e.to)!;
-    if (from !== to) {
-      const key = `${from}->${to}`;
-      if (!seenEdges.has(key)) {
-        seenEdges.add(key);
-        dag.addEdge(from, to);
-      }
+    const from = nodeToComp.get(normalizeId(e.from));
+    const to = nodeToComp.get(normalizeId(e.to));
+    if (from === undefined || to === undefined || from === to) continue;
+    let targets = seenEdges.get(from);
+    if (!targets) {
+      targets = new Set<number>();
+      seenEdges.set(from, targets);
+    }
+    if (!targets.has(to)) {
+      targets.add(to);
+      dag.addEdge(from, to);
     }
   }
 
@@ -112,7 +138,7 @@ export function condensation<T, E>(
  * Find all bridges (cut edges) in an undirected graph.
  * A bridge is an edge whose removal disconnects the graph.
  *
- * Uses Tarjan's bridge-finding algorithm.
+ * Uses iterative Tarjan's bridge-finding algorithm.
  *
  * @returns Array of [parent, child] pairs in DFS-tree orientation, which
  *          may be the reverse of the edge's stored from/to.
@@ -124,28 +150,54 @@ export function findBridges<T, E>(graph: Graph<T, E>): [NodeId, NodeId][] {
   const visited = new Set<NodeId>();
   const bridges: [NodeId, NodeId][] = [];
 
-  function dfs(u: NodeId, parent: NodeId | null): void {
+  interface BridgeFrame {
+    u: NodeId;
+    parent: NodeId | null;
+    neighbors: NodeId[];
+    i: number;
+    skippedParent: boolean;
+  }
+  const stack: BridgeFrame[] = [];
+
+  function enter(u: NodeId, parent: NodeId | null): void {
     visited.add(u);
     disc.set(u, timer);
     low.set(u, timer);
     timer++;
-
-    for (const v of graph.neighbors(u)) {
-      if (!visited.has(v)) {
-        dfs(v, u);
-        low.set(u, Math.min(low.get(u)!, low.get(v)!));
-        if (low.get(v)! > disc.get(u)!) {
-          bridges.push([u, v]);
-        }
-      } else if (v !== parent) {
-        low.set(u, Math.min(low.get(u)!, disc.get(v)!));
-      }
-    }
+    const neighbors = graph.neighbors(u).map(normalizeId);
+    stack.push({ u, parent, neighbors, i: 0, skippedParent: false });
   }
 
-  for (const id of graph.nodeIds()) {
-    if (!visited.has(id)) {
-      dfs(id, null);
+  for (const rawId of graph.nodeIds()) {
+    const startId = normalizeId(rawId);
+    if (visited.has(startId)) continue;
+    enter(startId, null);
+
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1]!;
+      if (frame.i < frame.neighbors.length) {
+        const v = frame.neighbors[frame.i++]!;
+        if (frame.parent !== null && Object.is(v, frame.parent) && !frame.skippedParent) {
+          frame.skippedParent = true;
+          continue;
+        }
+        if (!visited.has(v)) {
+          enter(v, frame.u);
+        } else {
+          low.set(frame.u, Math.min(low.get(frame.u)!, disc.get(v)!));
+        }
+      } else {
+        stack.pop();
+        if (stack.length > 0) {
+          const parentFrame = stack[stack.length - 1]!;
+          const u = parentFrame.u;
+          const v = frame.u;
+          low.set(u, Math.min(low.get(u)!, low.get(v)!));
+          if (low.get(v)! > disc.get(u)!) {
+            bridges.push([u, v]);
+          }
+        }
+      }
     }
   }
 
@@ -165,30 +217,55 @@ export function findArticulationPoints<T, E>(graph: Graph<T, E>): NodeId[] {
   const visited = new Set<NodeId>();
   const ap = new Set<NodeId>();
 
-  function dfs(u: NodeId, parent: NodeId | null): void {
+  interface ApFrame {
+    u: NodeId;
+    parent: NodeId | null;
+    neighbors: NodeId[];
+    i: number;
+    children: number;
+    skippedParent: boolean;
+  }
+  const stack: ApFrame[] = [];
+
+  function enter(u: NodeId, parent: NodeId | null): void {
     visited.add(u);
     disc.set(u, timer);
     low.set(u, timer);
     timer++;
-    let children = 0;
-
-    for (const v of graph.neighbors(u)) {
-      if (!visited.has(v)) {
-        children++;
-        dfs(v, u);
-        low.set(u, Math.min(low.get(u)!, low.get(v)!));
-
-        if (parent === null && children > 1) ap.add(u);
-        if (parent !== null && low.get(v)! >= disc.get(u)!) ap.add(u);
-      } else if (v !== parent) {
-        low.set(u, Math.min(low.get(u)!, disc.get(v)!));
-      }
-    }
+    const neighbors = graph.neighbors(u).map(normalizeId);
+    stack.push({ u, parent, neighbors, i: 0, children: 0, skippedParent: false });
   }
 
-  for (const id of graph.nodeIds()) {
-    if (!visited.has(id)) {
-      dfs(id, null);
+  for (const rawId of graph.nodeIds()) {
+    const startId = normalizeId(rawId);
+    if (visited.has(startId)) continue;
+    enter(startId, null);
+
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1]!;
+      if (frame.i < frame.neighbors.length) {
+        const v = frame.neighbors[frame.i++]!;
+        if (frame.parent !== null && Object.is(v, frame.parent) && !frame.skippedParent) {
+          frame.skippedParent = true;
+          continue;
+        }
+        if (!visited.has(v)) {
+          frame.children++;
+          enter(v, frame.u);
+        } else {
+          low.set(frame.u, Math.min(low.get(frame.u)!, disc.get(v)!));
+        }
+      } else {
+        stack.pop();
+        if (stack.length > 0) {
+          const parentFrame = stack[stack.length - 1]!;
+          const u = parentFrame.u;
+          const v = frame.u;
+          low.set(u, Math.min(low.get(u)!, low.get(v)!));
+          if (parentFrame.parent === null && parentFrame.children > 1) ap.add(u);
+          if (parentFrame.parent !== null && low.get(v)! >= disc.get(u)!) ap.add(u);
+        }
+      }
     }
   }
 
@@ -207,19 +284,21 @@ export function bipartiteCheck<T, E>(
   graph: Graph<T, E>
 ): { partA: NodeId[]; partB: NodeId[] } | null {
   const color = new Map<NodeId, 0 | 1>();
-  const ids = graph.nodeIds();
+  const ids = graph.nodeIds().map(normalizeId);
 
   for (const start of ids) {
     if (color.has(start)) continue;
     color.set(start, 0);
     const queue: NodeId[] = [start];
+    let head = 0;
 
-    while (queue.length > 0) {
-      const u = queue.shift()!;
+    while (head < queue.length) {
+      const u = queue[head++]!;
       const uColor = color.get(u)!;
       const nextColor: 0 | 1 = uColor === 0 ? 1 : 0;
 
-      for (const v of graph.neighbors(u)) {
+      for (const rawV of graph.neighbors(u)) {
+        const v = normalizeId(rawV);
         if (!color.has(v)) {
           color.set(v, nextColor);
           queue.push(v);
@@ -229,7 +308,8 @@ export function bipartiteCheck<T, E>(
       }
 
       if (graph.directed) {
-        for (const v of graph.predecessors(u)) {
+        for (const rawV of graph.predecessors(u)) {
+          const v = normalizeId(rawV);
           if (!color.has(v)) {
             color.set(v, nextColor);
             queue.push(v);

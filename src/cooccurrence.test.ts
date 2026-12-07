@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { Graph } from "@quokkaquery/graph";
+import { Graph, type NodeId } from "@quokkaquery/graph";
 import { cooccurrenceMatrix, pmi, ppmi } from "./cooccurrence.js";
 
 function build(ids: string[], edges: [string, string][], directed = false) {
@@ -9,7 +9,7 @@ function build(ids: string[], edges: [string, string][], directed = false) {
   return g;
 }
 
-const key = (p: { a: string; b: string }) => [p.a, p.b].sort().join("-");
+const key = (p: { a: NodeId; b: NodeId }) => [String(p.a), String(p.b)].sort().join("-");
 
 // Hub "c" with leaves x, y, z.
 const star = () =>
@@ -117,5 +117,15 @@ describe("ppmi", () => {
 
   it("returns an empty list for an empty graph", () => {
     expect(ppmi(new Graph<string>())).toEqual([]);
+  });
+
+  it("rejects NaN node IDs across co-occurrence measures", () => {
+    const fake = {
+      nodeIds: () => [NaN, "a"],
+      neighbors: () => [],
+    } as unknown as Graph<string>;
+    expect(() => cooccurrenceMatrix(fake)).toThrow(TypeError);
+    expect(() => pmi(fake)).toThrow(TypeError);
+    expect(() => ppmi(fake)).toThrow(TypeError);
   });
 });
