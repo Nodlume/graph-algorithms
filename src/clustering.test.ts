@@ -191,4 +191,10 @@ describe("modularity", () => {
     const g = twoTriangles();
     expect(modularity(g, louvain(g))).toBeGreaterThan(0.3);
   });
+
+  it("rejects negative edge weights in louvain and modularity", () => {
+    const neg = build(["a", "b", "c"], [["a", "b", 1], ["b", "c", -1]]);
+    expect(() => louvain(neg)).toThrow(RangeError);
+    expect(() => modularity(neg, new Map([["a", 0], ["b", 0], ["c", 1]]))).toThrow(RangeError);
+  });
 });

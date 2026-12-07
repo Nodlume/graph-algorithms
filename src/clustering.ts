@@ -288,6 +288,9 @@ export function louvain<T, E>(graph: Graph<T, E>): Map<NodeId, number> {
 
   let totalWeight = 0;
   for (const e of graph.edges()) {
+    if (typeof e.weight !== "number" || !Number.isFinite(e.weight) || e.weight < 0) {
+      throw new RangeError("Louvain modularity requires finite non-negative edge weights");
+    }
     totalWeight += e.weight;
   }
   if (!graph.directed) totalWeight *= 2;
@@ -388,7 +391,12 @@ export function modularity<T, E>(
   communities: Map<NodeId, number>
 ): number {
   let totalWeight = 0;
-  for (const e of graph.edges()) totalWeight += e.weight;
+  for (const e of graph.edges()) {
+    if (typeof e.weight !== "number" || !Number.isFinite(e.weight) || e.weight < 0) {
+      throw new RangeError("Modularity requires finite non-negative edge weights");
+    }
+    totalWeight += e.weight;
+  }
   if (totalWeight === 0) return 0;
 
   const m2 = graph.directed ? totalWeight : totalWeight * 2;

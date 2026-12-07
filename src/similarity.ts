@@ -13,6 +13,14 @@ function normalizeId(id: NodeId): NodeId {
   return id === 0 ? 0 : id;
 }
 
+function distinctNeighborCount<T, E>(graph: Graph<T, E>, node: NodeId): number {
+  const seen = new Set<NodeId>();
+  for (const raw of graph.neighbors(node)) {
+    seen.add(normalizeId(raw));
+  }
+  return seen.size;
+}
+
 /**
  * Jaccard similarity between two nodes based on shared neighbors.
  * J(a,b) = |N(a) ∩ N(b)| / |N(a) ∪ N(b)|
@@ -138,7 +146,7 @@ export function adamicAdar<T, E>(
   let score = 0;
   for (const z of setA) {
     if (setB.has(z)) {
-      const deg = graph.outDegree(z);
+      const deg = distinctNeighborCount(graph, z);
       if (deg > 1) {
         score += 1 / Math.log(deg);
       }
@@ -158,7 +166,7 @@ export function preferentialAttachment<T, E>(
   a: NodeId,
   b: NodeId
 ): number {
-  return graph.outDegree(normalizeId(a)) * graph.outDegree(normalizeId(b));
+  return distinctNeighborCount(graph, normalizeId(a)) * distinctNeighborCount(graph, normalizeId(b));
 }
 
 /**
@@ -177,7 +185,7 @@ export function resourceAllocation<T, E>(
   let score = 0;
   for (const z of setA) {
     if (setB.has(z)) {
-      const deg = graph.outDegree(z);
+      const deg = distinctNeighborCount(graph, z);
       if (deg > 0) {
         score += 1 / deg;
       }

@@ -105,13 +105,15 @@ describe("link-prediction scores", () => {
     expect(preferentialAttachment(build(["p", "q"], []), "p", "q")).toBe(0);
   });
 
-  it("iterates distinct shared neighbours on parallel-edge graphs without multiplying terms", () => {
+  it("iterates distinct shared neighbours on parallel-edge graphs without multiplying terms or inflating degrees", () => {
     const g = new Graph<string>({ directed: true });
     g.addNode("a", "").addNode("b", "").addNode("z", "").addNode("u", "").addNode("v", "");
     for (let i = 0; i < 200; i++) g.addEdge("a", "z");
     g.addEdge("b", "z");
-    g.addEdge("z", "u").addEdge("z", "v");
+    for (let i = 0; i < 50; i++) g.addEdge("z", "u");
+    g.addEdge("z", "v");
     expect(adamicAdar(g, "a", "b")).toBeCloseTo(1 / Math.log(2));
     expect(resourceAllocation(g, "a", "b")).toBeCloseTo(1 / 2);
+    expect(preferentialAttachment(g, "a", "b")).toBe(1);
   });
 });
